@@ -4,6 +4,15 @@
     "slug": "flux-mobile",
     "scheme": "flux",
     "version": "1.0.0",
+    "runtimeVersion": {
+      "policy": "appVersion"
+    },
+    "updates": {
+      "url": "https://u.expo.dev/6e854e0d-d353-46e5-851e-b88c9dd7e31d",
+      "requestHeaders": {
+        "expo-channel-name": "production"
+      }
+    },
     "orientation": "default",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -59,6 +68,11 @@
     "experiments": {
       "reactCompiler": true,
       "typedRoutes": true
+    },
+    "extra": {
+      "eas": {
+        "projectId": "6e854e0d-d353-46e5-851e-b88c9dd7e31d"
+      }
     },
     "owner": "marcus5914"
   }

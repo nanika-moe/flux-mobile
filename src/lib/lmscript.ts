@@ -345,7 +345,7 @@ class CatalogError extends Error {
 
 async function fetchJson(path: string, signal?: AbortSignal): Promise<unknown> {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15_000);
+  const timer = setTimeout(() => controller.abort(), 25_000);
   const onParentAbort = () => controller.abort();
   signal?.addEventListener("abort", onParentAbort, { once: true });
 

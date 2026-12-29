@@ -37,7 +37,6 @@ import { getHistoryEntry, recordProgress } from "@/lib/history-store";
 import {
   fetchMovieDetail,
   fetchSubtitleText,
-  LMSCRIPT_MEDIA_HEADERS,
   type MovieDetail,
   type MovieStreamVariant,
 } from "@/lib/lmscript";
@@ -90,7 +89,6 @@ async function replacePlayerStream(
 ) {
   await player.replaceAsync({
     uri: variant.url,
-    headers: LMSCRIPT_MEDIA_HEADERS,
     contentType: "hls",
   });
   player.muted = opts.muted;
@@ -319,7 +317,13 @@ export function WatchScreen({
           }
         } else if (status === "error") {
           setBuffering(false);
-          setStreamError(playerErr?.message || "Stream link expired (6h TTL). Refresh to resume.");
+          const rawMsg = playerErr?.message || "";
+          const isHashReject = rawMsg.includes("400") || rawMsg.includes("-16845");
+          setStreamError(
+            isHashReject
+              ? "Stream rejected (HTTP 400). This happens when the video player uses a different IP than the API (such as Private Relay, VPN, or Wi-Fi Assist)."
+              : rawMsg || "Stream link expired (6h TTL). Refresh to resume.",
+          );
         }
       }),
       player.addListener("timeUpdate", ({ currentTime }) => {
