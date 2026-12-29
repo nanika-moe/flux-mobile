@@ -9,7 +9,9 @@ IPA_PATH="$ROOT_DIR/dist/Flux-unsigned.ipa"
 DERIVED_DATA="${DERIVED_DATA:-$BUILD_DIR/DerivedData}"
 
 cd "$ROOT_DIR"
-bunx expo prebuild --platform ios
+if [ "${SKIP_PREBUILD:-}" != "1" ] || [ ! -d "ios/Flux.xcworkspace" ] || [ ! -d "ios/Pods" ]; then
+  bunx expo prebuild --platform ios
+fi
 
 xcodebuild \
   -workspace ios/Flux.xcworkspace \
@@ -18,6 +20,10 @@ xcodebuild \
   -destination 'generic/platform=iOS' \
   -derivedDataPath "$DERIVED_DATA" \
   -quiet \
+  ARCHS=arm64 \
+  DEBUG_INFORMATION_FORMAT=dwarf \
+  COMPILER_INDEX_STORE_ENABLE=NO \
+  GCC_WARN_INHIBIT_ALL_WARNINGS=YES \
   CODE_SIGNING_ALLOWED=NO \
   CODE_SIGNING_REQUIRED=NO \
   CODE_SIGN_IDENTITY="" \

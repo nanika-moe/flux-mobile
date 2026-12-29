@@ -30,6 +30,11 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bunx expo customize tsconfig.json && bun run typecheck
       - run: bun run lint
@@ -48,12 +53,24 @@ jobs:
         with:
           distribution: temurin
           java-version: "21"
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('app.json', 'package.json', 'bun.lock') }}
+          restore-keys: gradle-${{ runner.os }}-
       - run: bun install --frozen-lockfile
       - run: bunx expo prebuild --platform android --no-install
       - name: Build
         working-directory: android
         run: >
-          ./gradlew :app:assembleRelease --no-daemon --console=plain
+          ./gradlew :app:assembleRelease --no-daemon --build-cache --console=plain
           -PreactNativeArchitectures=arm64-v8a,armeabi-v7a,x86_64
           "-Dorg.gradle.jvmargs=-Xmx4g -XX:MaxMetaspaceSize=1g"
       # Gradle signs with the public debug key of the template. This replaces it with our own key.
@@ -88,8 +105,26 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: ${{ env.BUN_VERSION }}
+      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.bun/install/cache
+          key: bun-${{ runner.os }}-${{ hashFiles('bun.lock') }}
+          restore-keys: bun-${{ runner.os }}-
+      # Cache ios/ (including Pods) and DerivedData under one key so they always hit or miss together.
+      - name: Cache iOS native project and DerivedData
+        id: ios-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ios
+            .derived-data
+          key: ios-native-v1-${{ runner.os }}-${{ hashFiles('app.json', 'package.json', 'bun.lock', 'scripts/build-ipa.sh') }}
       - run: bun install --frozen-lockfile
-      - run: scripts/build-ipa.sh
+      - name: Build unsigned IPA
+        env:
+          DERIVED_DATA: ${{ github.workspace }}/.derived-data
+          SKIP_PREBUILD: ${{ steps.ios-cache.outputs.cache-hit == 'true' && '1' || '' }}
+        run: scripts/build-ipa.sh
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ios
