@@ -18,7 +18,6 @@ import {
   LMSCRIPT_MEDIA_HEADERS,
   type MovieCard,
   type MovieHomeSection,
-  type MovieSort,
   searchMovies,
 } from "@/lib/lmscript";
 import { addRecentSearch, removeRecentSearch, usePrefs } from "@/lib/prefs-store";
@@ -27,19 +26,13 @@ import { ActionButton, EmptyState, ErrorState } from "@/ui/States";
 import { colors, gutter, mono, radius } from "@/ui/theme";
 import { Txt } from "@/ui/Txt";
 
-const SORTS: { id: MovieSort; label: string }[] = [
-  { id: "-year", label: "Newest" },
-  { id: "-imdb_rating", label: "Top Rated" },
-  { id: "-views", label: "Most Viewed" },
-];
-
 export function SearchScreen(): ReactElement {
   const insets = useSafeAreaInsets();
   const prefs = usePrefs();
 
   const [query, setQuery] = useState("");
   const [debounced, setDebounced] = useState("");
-  const [sort, setSort] = useState<MovieSort>("-year");
+  const [attempt, setAttempt] = useState(0);
   const [selectedGenre, setSelectedGenre] = useState<MovieHomeSection | null>(null);
   const [genreSections, setGenreSections] = useState<MovieHomeSection[]>([]);
 
@@ -62,10 +55,10 @@ export function SearchScreen(): ReactElement {
   });
   const [loadingMore, setLoadingMore] = useState(false);
 
-  const searchKey = debounced ? `${debounced}|${sort}` : "";
+  const searchKey = debounced ? `${debounced}|${attempt}` : "";
 
   useEffect(() => {
-    const timer = setTimeout(() => setDebounced(query.trim()), 300);
+    const timer = setTimeout(() => setDebounced(query.trim()), 600);
     return () => clearTimeout(timer);
   }, [query]);
 
@@ -87,9 +80,9 @@ export function SearchScreen(): ReactElement {
   useEffect(() => {
     if (!debounced) return;
     const controller = new AbortController();
-    const key = `${debounced}|${sort}`;
+    const key = `${debounced}|${attempt}`;
 
-    void searchMovies(debounced, sort, 1, { signal: controller.signal })
+    void searchMovies(debounced, 1, { signal: controller.signal })
       .then((res) => {
         if (controller.signal.aborted) return;
         const pageCount = res.pageInfo?.pageCount ?? 1;
@@ -117,7 +110,7 @@ export function SearchScreen(): ReactElement {
       });
 
     return () => controller.abort();
-  }, [debounced, sort]);
+  }, [debounced, attempt]);
 
   const isCurrentSearch = searchKey !== "" && searchState.key === searchKey;
   const loading = searchKey !== "" && !isCurrentSearch;
@@ -131,7 +124,7 @@ export function SearchScreen(): ReactElement {
     setLoadingMore(true);
     const nextPage = searchState.page + 1;
     try {
-      const res = await searchMovies(debounced, sort, nextPage);
+      const res = await searchMovies(debounced, nextPage);
       const pageCount = res.pageInfo?.pageCount ?? nextPage;
       setSearchState((prev) => {
         const seen = new Set(prev.items.map((m) => m.id));
@@ -196,21 +189,6 @@ export function SearchScreen(): ReactElement {
             </Pressable>
           ) : null}
         </View>
-
-        <View style={styles.sortBar}>
-          {SORTS.map((item) => {
-            const on = sort === item.id;
-            return (
-              <Pressable
-                key={item.id}
-                onPress={() => setSort(item.id)}
-                style={[styles.sortPill, on && styles.sortPillOn]}
-              >
-                <Txt style={[styles.sortText, on && styles.sortTextOn]}>{item.label}</Txt>
-              </Pressable>
-            );
-          })}
-        </View>
       </View>
 
       {!showResults ? (
@@ -257,7 +235,7 @@ export function SearchScreen(): ReactElement {
           </View>
         </ScrollView>
       ) : error ? (
-        <ErrorState message={error} onRetry={() => setDebounced(query.trim())} />
+        <ErrorState message={error} onRetry={() => setAttempt((n) => n + 1)} />
       ) : (
         <FlatList
           data={activeItems}
@@ -288,7 +266,7 @@ export function SearchScreen(): ReactElement {
             loading ? undefined : (
               <EmptyState
                 title="No movies found"
-                message="Try another title or switch the sort order."
+                message="Try another title or a shorter search phrase."
                 actionLabel="Clear search"
                 onAction={() => {
                   setQuery("");
@@ -393,33 +371,6 @@ const styles = StyleSheet.create({
     borderRadius: 18,
     alignItems: "center",
     justifyContent: "center",
-  },
-  sortBar: {
-    marginTop: 10,
-    flexDirection: "row",
-    gap: 6,
-  },
-  sortPill: {
-    flex: 1,
-    minHeight: 36,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: colors.border,
-    backgroundColor: colors.bg2,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  sortPillOn: {
-    borderColor: colors.accentBorder,
-    backgroundColor: colors.accentDim,
-  },
-  sortText: {
-    fontSize: 12,
-    fontWeight: "600",
-    color: colors.text2,
-  },
-  sortTextOn: {
-    color: colors.accent,
   },
   browseContent: {
     paddingHorizontal: gutter,

@@ -33,13 +33,12 @@ describe("normalizeHomeSections", () => {
         position: 2,
         items: [
           {
-            id_movie: 42,
+            id: 42,
             title: "Arrival",
             year: "2016-11-11",
             imdb_rating: "7.9",
-            backdrop: "/images/w780/arrival-bg.jpg",
-            poster: "images/arrival-poster.jpg",
-            has_subtitles: "1",
+            backdrop: { w780: "/images/b/w780/bg.webp", w1280: "/images/b/w1280/bg.webp" },
+            poster: { w100: "images/p/w100/poster.webp", w500: "images/p/w500/poster.webp" },
           },
         ],
       },
@@ -53,8 +52,8 @@ describe("normalizeHomeSections", () => {
           {
             id: 99,
             title: "Blade Runner",
-            backdrop: "https://cdn.example.com/w780/br.jpg",
-            poster: "https://cdn.example.com/br.jpg",
+            backdrop: "",
+            poster: { w500: "https://cdn.example.com/br.webp" },
           },
         ],
       },
@@ -66,13 +65,12 @@ describe("normalizeHomeSections", () => {
     expect(featured.id).toBe(42);
     expect(featured.year).toBe(2016);
     expect(featured.imdbRating).toBe(7.9);
-    expect(featured.hasSubtitles).toBe(true);
-    expect(featured.backdropUrl).toBe(`${LMSCRIPT_ORIGIN}/images/w1280/arrival-bg.jpg`);
-    expect(featured.posterUrl).toBe(`${LMSCRIPT_ORIGIN}/images/arrival-poster.jpg`);
+    expect(featured.backdropUrl).toBe(`${LMSCRIPT_ORIGIN}/images/b/w1280/bg.webp`);
+    expect(featured.posterUrl).toBe(`${LMSCRIPT_ORIGIN}/images/p/w500/poster.webp`);
 
     const scifi = sections[1].items[0];
-    expect(scifi.backdropUrl).toBe("https://cdn.example.com/w1280/br.jpg");
-    expect(scifi.posterUrl).toBe("https://cdn.example.com/br.jpg");
+    expect(scifi.backdropUrl).toBe("");
+    expect(scifi.posterUrl).toBe("https://cdn.example.com/br.webp");
   });
 
   test("returns empty array for non-array input", () => {
@@ -100,6 +98,18 @@ describe("normalizeMovieDetail", () => {
       { label: "720p", url: `${LMSCRIPT_ORIGIN}/streams/720.m3u8`, resolution: 720 },
       { label: "Auto", url: "https://cdn.example.com/master.m3u8", resolution: 0 },
     ]);
+  });
+
+  test("reads v2 cast names and numeric subtitle ids", () => {
+    const detail = normalizeMovieDetail({
+      id: 3409,
+      title: "Batman",
+      cast: [{ id: 3009, full_name: "Michael Keaton", hero: "Bruce Wayne", role: "actor" }],
+      subtitles: [{ id: 4085579, language: "English", url: "https://cdn.example.com/en.vtt" }],
+    });
+
+    expect(detail.cast[0]).toMatchObject({ name: "Michael Keaton", character: "Bruce Wayne" });
+    expect(detail.subtitles[0].id).toBe("4085579");
   });
 
   test("filters subtitles to English only, orders approved then score, and resolves URLs", () => {
@@ -134,9 +144,9 @@ describe("normalizeSearchResponse", () => {
   test("parses valid items and _meta page info", () => {
     const res = normalizeSearchResponse({
       items: [
-        { id_movie: 1, title: "Dune", poster: "/dune.jpg" },
-        { id_movie: 0, title: "Missing ID" },
-        { id: 2, title: "Dune: Part Two", poster: "/dune2.jpg" },
+        { id: 1, title: "Dune", poster: { w500: "/dune.jpg" } },
+        { id: 0, title: "Missing ID" },
+        { id: 2, title: "Dune: Part Two", poster: { w500: "/dune2.jpg" } },
       ],
       _meta: {
         totalCount: "48",

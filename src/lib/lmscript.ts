@@ -4,7 +4,7 @@ import { fetchWithCache } from "./client-cache";
 export const LMSCRIPT_ORIGIN = (
   process.env.EXPO_PUBLIC_LMSCRIPT_ORIGIN || "https://lmscript.xyz"
 ).replace(/\/+$/, "");
-export const LMSCRIPT_API_BASE = `${LMSCRIPT_ORIGIN}/v1`;
+export const LMSCRIPT_API_BASE = `${LMSCRIPT_ORIGIN}/v2`;
 export const LMSCRIPT_UA =
   "Mozilla/5.0 (Windows NT 10.0; Win64; x64; rv:93.0) Gecko/20100101 Firefox/93.0";
 
@@ -21,12 +21,15 @@ export const HOME_CACHE_TTL_MS = 12 * 3600_000;
 export const SEARCH_CACHE_TTL_MS = 6 * 3600_000;
 // Upstream lmscript stream URLs expire after 6 hours; refresh after 1 hour.
 export const DETAIL_CACHE_TTL_MS = 3600_000;
+const SEARCH_RETRY_DELAY_MS = 5000;
 
 const numberValueSchema = z
   .union([z.number(), z.string().trim().min(1).transform(Number)])
   .refine(Number.isFinite);
 
 const stringValueSchema = z.string();
+const subtitleIdSchema = z.union([z.string().trim().min(1), z.number().transform(String)]);
+const imageSizesSchema = z.record(z.string(), z.string());
 
 const booleanValueSchema = z
   .union([z.boolean(), z.number(), z.string().trim()])
@@ -107,8 +110,6 @@ export interface MovieSearchResponse {
   } | null;
 }
 
-export type MovieSort = "-year" | "-imdb_rating" | "-views";
-
 function toNumber(value: unknown): number | null {
   const result = numberValueSchema.safeParse(value);
   return result.success ? result.data : null;
@@ -153,6 +154,10 @@ export function resolveLmscriptUrl(value: string): string {
   return `${LMSCRIPT_ORIGIN}${path}`;
 }
 
+function resolveImageUrl(sizes: unknown, size: string): string {
+  return resolveLmscriptUrl(imageSizesSchema.safeParse(sizes).data?.[size] ?? "");
+}
+
 function normalizeGenres(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
   return value
@@ -174,7 +179,7 @@ function normalizeCast(value: unknown): MovieCastMember[] {
   for (const entry of value) {
     if (!entry || typeof entry !== "object") continue;
     const obj = entry as Record<string, unknown>;
-    const name = toStringValue(obj.name ?? obj.title ?? obj.hero).trim();
+    const name = toStringValue(obj.full_name).trim();
     if (!name || seen.has(name)) continue;
     seen.add(name);
     const id = toNumber(obj.id);
@@ -182,7 +187,7 @@ function normalizeCast(value: unknown): MovieCastMember[] {
       id: id && id > 0 ? Math.trunc(id) : null,
       name,
       role: toStringValue(obj.role).trim(),
-      character: toStringValue(obj.hero ?? obj.character ?? obj.role).trim(),
+      character: toStringValue(obj.hero ?? obj.role).trim(),
     });
     if (out.length >= 12) break;
   }
@@ -191,8 +196,6 @@ function normalizeCast(value: unknown): MovieCastMember[] {
 
 export function normalizeMovieCard(raw: unknown): MovieCard {
   const item = raw && typeof raw === "object" ? (raw as Record<string, unknown>) : {};
-  const rawBackdrop = toStringValue(item.backdrop).replace("/w780/", "/w1280/");
-  const rawPoster = toStringValue(item.poster);
 
   return {
     id: toMovieId(item.id_movie ?? item.id),
@@ -203,10 +206,10 @@ export function normalizeMovieCard(raw: unknown): MovieCard {
     imdbRating: toNumber(item.imdb_rating),
     country: toNullableString(item.country),
     description: toStringValue(item.description).trim(),
-    backdropUrl: resolveLmscriptUrl(rawBackdrop),
+    backdropUrl: resolveImageUrl(item.backdrop, "w1280"),
     homepageUrl: toNullableString(item.homepage),
     tagline: toNullableString(item.tagline),
-    posterUrl: resolveLmscriptUrl(rawPoster),
+    posterUrl: resolveImageUrl(item.poster, "w500"),
     views: toNumber(item.views),
     hasSubtitles: toBoolean(item.has_subtitles),
     cast: normalizeCast(item.cast),
@@ -262,7 +265,7 @@ function normalizeSubtitles(raw: unknown, movieId: number): MovieSubtitleTrack[]
     const language = toStringValue(item.language).trim() || "Unknown";
     if (!language.toLowerCase().includes("english")) continue;
     tracks.push({
-      id: toStringValue(item.id).trim() || `${movieId}:${i}`,
+      id: subtitleIdSchema.safeParse(item.id).data ?? `${movieId}:${i}`,
       movieId,
       language,
       url: resolveLmscriptUrl(rawUrl),
@@ -330,6 +333,16 @@ export function normalizeSearchResponse(raw: unknown): MovieSearchResponse {
   };
 }
 
+class CatalogError extends Error {
+  constructor(readonly status: number) {
+    super(
+      status === 404
+        ? "Catalog temporarily unavailable (HTTP 404). Try again in a moment."
+        : `Flux catalog returned HTTP ${status}`,
+    );
+  }
+}
+
 async function fetchJson(path: string, signal?: AbortSignal): Promise<unknown> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15_000);
@@ -344,16 +357,25 @@ async function fetchJson(path: string, signal?: AbortSignal): Promise<unknown> {
       signal: controller.signal,
     });
     if (!response.ok) {
-      throw new Error(
-        response.status === 404
-          ? "Catalog temporarily unavailable (HTTP 404). Try again in a moment."
-          : `Flux catalog returned HTTP ${response.status}`,
-      );
+      throw new CatalogError(response.status);
     }
     return await response.json();
   } finally {
     clearTimeout(timer);
     signal?.removeEventListener("abort", onParentAbort);
+  }
+}
+
+// lmscript answers 403 to a search that comes too soon after other requests from the same phone,
+// for example the Home posters.
+async function fetchSearchJson(path: string, signal?: AbortSignal): Promise<unknown> {
+  try {
+    return await fetchJson(path, signal);
+  } catch (err) {
+    if (!(err instanceof CatalogError) || err.status !== 403) throw err;
+    await new Promise((resolve) => setTimeout(resolve, SEARCH_RETRY_DELAY_MS));
+    if (signal?.aborted) throw err;
+    return fetchJson(path, signal);
   }
 }
 
@@ -374,7 +396,6 @@ export async function fetchHomeSections(opts?: {
 
 export async function searchMovies(
   query: string,
-  sort: MovieSort = "-year",
   page = 1,
   opts?: { signal?: AbortSignal },
 ): Promise<MovieSearchResponse> {
@@ -382,16 +403,15 @@ export async function searchMovies(
   if (!trimmed) {
     return { items: [], pageInfo: null };
   }
-  const cacheKey = `search:${trimmed.toLowerCase()}:${sort}:${page}`;
+  const cacheKey = `search:${trimmed.toLowerCase()}:${page}`;
   return fetchWithCache(
     cacheKey,
     SEARCH_CACHE_TTL_MS,
     async () => {
-      const params = new URLSearchParams();
-      params.set("filters[q]", trimmed);
-      params.set("sort", sort);
+      // lmscript answers 403 when a search has a sort parameter.
+      const params = new URLSearchParams({ q: trimmed });
       if (page > 1) params.set("page", String(page));
-      const raw = await fetchJson(`/movies?${params.toString()}`, opts?.signal);
+      const raw = await fetchSearchJson(`/movies/search?${params.toString()}`, opts?.signal);
       return normalizeSearchResponse(raw);
     },
     { staleIfError: true },
@@ -406,7 +426,10 @@ export async function fetchMovieDetail(
     `movie:${movieId}`,
     DETAIL_CACHE_TTL_MS,
     async () => {
-      const raw = await fetchJson(`/movies/view?expand=streams,subtitles&id=${movieId}`, opts?.signal);
+      const raw = await fetchJson(
+        `/movies/view?expand=streams,subtitles,cast&id=${movieId}`,
+        opts?.signal,
+      );
       return normalizeMovieDetail(raw);
     },
     {
